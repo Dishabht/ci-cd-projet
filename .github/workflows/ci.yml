@@ -34,6 +34,14 @@ jobs:
           cd ~
           npm install -g pnpm@12.8.1
 
+      # Je mets en cache le store pnpm pour ne pas retélécharger les paquets à chaque fois
+      # La clé change seulement si le pnpm-lock.yaml change
+      - name: Mettre en cache pnpm
+        uses: actions/cache@v5
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+
       # J'installe les dépendances exactement comme dans le pnpm-lock.yaml
       - name: Installer les dépendances
         run: pnpm install --frozen-lockfile
