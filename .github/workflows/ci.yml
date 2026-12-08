@@ -1,0 +1,71 @@
+# Nom de mon workflow dans l'onglet Actions
+name: CI - Tests et image Docker
+
+# Je lance la CI à chaque push sur une branche et à chaque pull request
+# (je ne la lance pas sur les tags : c'est le workflow de publication qui s'en occupe)
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+# Principe du moindre privilège : mes jobs ont seulement besoin de lire le dépôt
+permissions:
+  contents: read
+
+jobs:
+  # ---------- JOB 1 : je lance les tests ----------
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      # Je récupère le code du dépôt dans le runner
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      # J'installe Node.js
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.18.0
+
+      # J'installe pnpm en dehors du projet (comme sur mon PC)
+      - name: Installer pnpm
+        run: |
+          cd ~
+          npm install -g pnpm@12.8.1
+
+      # J'installe les dépendances exactement comme dans le pnpm-lock.yaml
+      - name: Installer les dépendances
+        run: pnpm install --frozen-lockfile
+
+      # Je lance les tests du front (si un test échoue, le job échoue)
+      - name: Lancer les tests
+        run: pnpm --filter front exec vitest run
+
+  # ---------- JOB 2 : je construis l'image Docker ----------
+  docker:
+    # J'attends que les tests réussissent : si les tests échouent, l'image n'est pas construite
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      # Je récupère le code du dépôt dans le runner
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      # Je construis l'image avec mon Dockerfile, sans l'envoyer dans un registry
+      - name: Construire l'image Docker
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          tags: ci-cd-project:${{ github.sha }}
+
+      # J'écris un résumé, même si une étape a échoué
+      - name: Résumé
+        if: always()
+        run: |
+          echo "## Résultat de la CI" >> $GITHUB_STEP_SUMMARY
+          echo "- Statut : ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Branche : ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Commit : ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Image : ci-cd-project:${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
