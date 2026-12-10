@@ -1,0 +1,89 @@
+name: CD - Deploiement OVH Docker Swarm
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        required: true
+        type: string
+
+    secrets:
+      SSH_PRIVATE_KEY:
+        required: true
+
+      SSH_KNOWN_HOSTS:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    concurrency:
+      group: production-deployment
+      cancel-in-progress: false
+
+    env:
+      MASTER_HOST: ${{ vars.MASTER_HOST }}
+      IMAGE: ${{ inputs.image }}
+
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      - name: Configurer SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+
+          printf '%s\n' "$SSH_PRIVATE_KEY" \
+            > ~/.ssh/id_ed25519
+
+          printf '%s\n' "$SSH_KNOWN_HOSTS" \
+            > ~/.ssh/known_hosts
+
+          chmod 700 ~/.ssh
+          chmod 600 ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Tester la connexion SSH
+        run: |
+          ssh -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            deploy@"$MASTER_HOST" \
+            "docker node ls"
+
+      - name: Transferer les fichiers
+        run: |
+          ssh -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            deploy@"$MASTER_HOST" \
+            "mkdir -p ~/ci-cd-deploy"
+
+          scp -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            compose.yml deploy/deploy.sh \
+            deploy@"$MASTER_HOST":ci-cd-deploy/
+
+      - name: Deployer sur OVH
+        run: |
+          if [[ ! "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+:v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Image invalide"
+            exit 1
+          fi
+
+          ssh -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            deploy@"$MASTER_HOST" \
+            "bash ~/ci-cd-deploy/deploy.sh '$IMAGE'"
+
+      - name: Resume du deploiement
+        run: |
+          echo "## Deploiement reussi" >> $GITHUB_STEP_SUMMARY
+          echo "- Image : $IMAGE" >> $GITHUB_STEP_SUMMARY
+          echo "- URL : http://$MASTER_HOST" >> $GITHUB_STEP_SUMMARY
