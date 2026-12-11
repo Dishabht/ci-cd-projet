@@ -1,0 +1,128 @@
+CI/CD - Application Docker
+============================
+
+Ce depot contient une application frontale Vue.js, son Dockerfile et les
+workflows GitHub Actions permettant de tester, publier et deployer l'application.
+
+Application locale
+------------------
+
+Prerequis :
+
+- Git
+- Docker avec le plugin Compose
+
+Construction et lancement :
+
+```bash
+git clone https://github.com/Dishabht/ci-cd-projet.git
+cd ci-cd-projet
+docker build -t ci-cd-project:local .
+docker run --rm -p 8080:80 ci-cd-project:local
+```
+
+L'application est ensuite accessible sur `http://localhost:8080`.
+
+Publication d'une nouvelle version
+---------------------------------
+
+Une publication est declenchee automatiquement lorsqu'un tag Git respecte le
+format semver `vMAJOR.MINOR.PATCH` est pousse sur GitHub.
+
+Exemple pour publier la version `v1.0.0` :
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Le workflow `.github/workflows/release.yml` execute alors les tests, se connecte
+au GitHub Container Registry avec `GITHUB_TOKEN`, construit l'image Docker et
+la publie sous :
+
+```text
+ghcr.io/dishabht/ci-cd-projet:v1.0.0
+```
+
+Les versions publiees sont visibles dans l'onglet **Packages** du depot GitHub.
+
+Exemple de nouvelle version :
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+Les tags `1.0.0` ou `latest` ne sont pas acceptes par le workflow : ils doivent
+obligatoirement commencer par `v`, par exemple `v1.0.0`.
+
+Deploiement
+-----------
+
+Le workflow de publication construit et publie l'image. Le workflow de
+deploiement peut ensuite recevoir cette image exacte et executer le script
+`deploy/deploy.sh` sur le serveur Docker Swarm.
+
+Le deploiement utilise :
+
+- `compose.yml` pour declarer les 3 replicas du service ;
+- `ghcr.io/dishabht/ci-cd-projet:<tag>` comme image ;
+- Docker Swarm avec mise a jour progressive ;
+- Docker Swarm avec rollback automatique en cas d'echec.
+
+L'application est accessible a l'adresse communiquee par le membre C apres
+deploiement sur le serveur OVH.
+
+Configuration GitHub necessaire
+-------------------------------
+
+Le membre C doit configurer les elements suivants dans GitHub :
+
+- une variable de depot ou d'environnement nommee `MASTER_HOST` contenant
+  l'adresse du serveur Docker Swarm ;
+- un secret `SSH_PRIVATE_KEY` contenant la cle privee SSH permettant au compte
+  `deploy` de se connecter au serveur ;
+- un secret `SSH_KNOWN_HOSTS` contenant les empreintes du serveur ;
+- les permissions du workflow en lecture sur le depot et en ecriture sur les
+  packages.
+
+Pour que le serveur puisse telecharger une image GHCR privee, il doit pouvoir
+s'authentifier aupres du registry. Si l'image est publiee en public, aucune
+connexion supplementaire n'est necessaire depuis le serveur.
+
+Retour arriere
+--------------
+
+Pour revenir a une version deja publiee, pousser un nouveau tag portant son
+numero versionne, puis executer le deploiement avec l'image correspondante.
+Cette methode permet de garder une version cible explicite et evite de
+reutiliser `latest`.
+
+Exemple pour revenir a `v1.0.0` :
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Si un tag existe deja localement ou sur le depot, le recreer n'est pas
+necessaire : verifier que le workflow peut recuperer l'image
+`ghcr.io/dishabht/ci-cd-projet:v1.0.0` avant de lancer le retour arriere.
+
+Depuis une machine autorisee sur le serveur, le retour peut etre execute
+directement avec :
+
+```bash
+docker pull ghcr.io/dishabht/ci-cd-projet:v1.0.0
+bash deploy/deploy.sh ghcr.io/dishabht/ci-cd-projet:v1.0.0
+```
+
+Avant de considerer le retour comme valide, verifier :
+
+1. que les 3 replicas sont actifs ;
+2. que le statut du service Docker Swarm est `completed` ;
+3. que l'application repond en HTTP ;
+4. que l'image du service correspond exactement au tag demande.
+
+Voir [PROCEDURE.md](PROCEDURE.md) pour la procedure complete de publication,
+de verification, de deploiement et de retour arriere.
