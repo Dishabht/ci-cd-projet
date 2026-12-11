@@ -1,18 +1,43 @@
-CI/CD - Application Docker
-============================
+# CI/CD - Application Docker
 
-Ce depot contient une application frontale Vue.js, son Dockerfile et les
-workflows GitHub Actions permettant de tester, publier et deployer l'application.
+Ce dépôt contient une application front Vue.js (projet fourni par le professeur),
+son Dockerfile et les workflows GitHub Actions qui permettent de **tester**,
+**publier** et **déployer automatiquement** l'application.
 
-Application locale
-------------------
+**Application déployée :** http://51.255.102.183
 
-Prerequis :
+## Équipe
 
-- Git
-- Docker avec le plugin Compose
+| Membre | Partie |
+|---|---|
+| BHATYA Disha | Dockerfile, CI (tests + build de l'image), protection de `main`, cache |
+| NFANDA Océane | Publication de l'image versionnée sur ghcr.io, README, procédure |
+| Mohammed Amine BICHA | Serveur OVH, Docker Swarm, déploiement SSH, rollback |
 
-Construction et lancement :
+## Vue d'ensemble du pipeline
+
+```text
+push / pull request  →  CI : tests  →  build de l'image Docker
+                                  (si un test échoue, l'image n'est pas construite)
+
+tag vX.Y.Z  →  tests  →  publication ghcr.io/dishabht/ci-cd-projet:vX.Y.Z
+            →  déploiement SSH sur le serveur OVH (Docker Swarm, 3 replicas)
+            →  OK : nouvelle version en ligne
+            →  KO : rollback automatique vers la version précédente
+```
+
+| Fichier | Rôle |
+|---|---|
+| `Dockerfile` | Construit le front avec pnpm puis le sert avec nginx sur le port 80 |
+| `.github/workflows/ci.yml` | À chaque push / PR : tests puis build de l'image (sans publication) |
+| `.github/workflows/release.yml` | À chaque tag `vX.Y.Z` : tests, publication sur ghcr.io, puis appel du déploiement |
+| `.github/workflows/deploy.yml` | Connexion SSH au serveur et `docker stack deploy` |
+| `compose.yml` | Service Swarm : 3 replicas, healthcheck, mise à jour progressive, rollback automatique |
+| `deploy/deploy.sh` | Script exécuté sur le serveur : déploie puis vérifie la version, les replicas et la réponse HTTP |
+
+## Lancer l'application en local
+
+Prérequis : Git et Docker.
 
 ```bash
 git clone https://github.com/Dishabht/ci-cd-projet.git
@@ -21,108 +46,84 @@ docker build -t ci-cd-project:local .
 docker run --rm -p 8080:80 ci-cd-project:local
 ```
 
-L'application est ensuite accessible sur `http://localhost:8080`.
+L'application est ensuite accessible sur http://localhost:8080.
 
-Publication d'une nouvelle version
----------------------------------
+## Intégration continue
 
-Une publication est declenchee automatiquement lorsqu'un tag Git respecte le
-format semver `vMAJOR.MINOR.PATCH` est pousse sur GitHub.
+À chaque push sur une branche et à chaque pull request, le workflow `ci.yml` :
 
-Exemple pour publier la version `v1.0.0` :
+1. installe les dépendances avec pnpm (avec un cache) ;
+2. lance les tests (`vitest run`) ;
+3. construit l'image Docker **seulement si les tests passent** (`needs: tests`).
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+La branche `main` est protégée : on ne peut merger qu'avec une pull request,
+et seulement si les checks `tests` et `docker` sont verts.
 
-Le workflow `.github/workflows/release.yml` execute alors les tests, se connecte
-au GitHub Container Registry avec `GITHUB_TOKEN`, construit l'image Docker et
-la publie sous :
+## Publier une nouvelle version
 
-```text
-ghcr.io/dishabht/ci-cd-projet:v1.0.0
-```
-
-Les versions publiees sont visibles dans l'onglet **Packages** du depot GitHub.
-
-Exemple de nouvelle version :
+Une version se publie en créant un tag Git au format `vX.Y.Z` (ex : `v1.1.0`) :
 
 ```bash
+git checkout main
+git pull
 git tag v1.1.0
 git push origin v1.1.0
 ```
 
-Les tags `1.0.0` ou `latest` ne sont pas acceptes par le workflow : ils doivent
-obligatoirement commencer par `v`, par exemple `v1.0.0`.
+Le workflow `release.yml` se lance alors automatiquement :
 
-Deploiement
------------
+1. il relance les tests ;
+2. il construit l'image et la publie sous `ghcr.io/dishabht/ci-cd-projet:v1.1.0` ;
+3. il appelle `deploy.yml`, qui déploie cette image exacte sur le serveur.
 
-Le workflow de publication construit et publie l'image. Le workflow de
-deploiement peut ensuite recevoir cette image exacte et executer le script
-`deploy/deploy.sh` sur le serveur Docker Swarm.
+Le suivi se fait dans l'onglet **Actions**. Les images publiées sont visibles
+dans l'onglet **Packages**. Un tag comme `1.0.0` ou `latest` est refusé : il
+doit commencer par `v` et respecter le format `vX.Y.Z`.
 
-Le deploiement utilise :
+## Déploiement
 
-- `compose.yml` pour declarer les 3 replicas du service ;
-- `ghcr.io/dishabht/ci-cd-projet:<tag>` comme image ;
-- Docker Swarm avec mise a jour progressive ;
-- Docker Swarm avec rollback automatique en cas d'echec.
+Le déploiement est automatique après chaque publication. Le workflow `deploy.yml` :
 
-L'application est accessible a l'adresse communiquee par le membre C apres
-deploiement sur le serveur OVH.
+1. se connecte en SSH au serveur OVH avec l'utilisateur `deploy` ;
+2. copie `compose.yml` et `deploy/deploy.sh` sur le serveur ;
+3. lance `docker stack deploy` avec la nouvelle image ;
+4. vérifie que la bonne version tourne, que les 3 replicas sont actifs et que le site répond.
 
-Configuration GitHub necessaire
--------------------------------
+### Configuration GitHub nécessaire
 
-Le membre C doit configurer les elements suivants dans GitHub :
+Dans **Settings → Secrets and variables → Actions** :
 
-- une variable de depot ou d'environnement nommee `MASTER_HOST` contenant
-  l'adresse du serveur Docker Swarm ;
-- un secret `SSH_PRIVATE_KEY` contenant la cle privee SSH permettant au compte
-  `deploy` de se connecter au serveur ;
-- un secret `SSH_KNOWN_HOSTS` contenant les empreintes du serveur ;
-- les permissions du workflow en lecture sur le depot et en ecriture sur les
-  packages.
+| Nom | Type | Contenu |
+|---|---|---|
+| `SSH_PRIVATE_KEY` | Secret | Clé privée SSH de l'utilisateur `deploy` |
+| `SSH_KNOWN_HOSTS` | Secret | Empreinte du serveur (évite les connexions à un faux serveur) |
+| `MASTER_HOST` | Variable | Adresse IP du serveur Docker Swarm |
 
-Pour que le serveur puisse telecharger une image GHCR privee, il doit pouvoir
-s'authentifier aupres du registry. Si l'image est publiee en public, aucune
-connexion supplementaire n'est necessaire depuis le serveur.
+La publication sur ghcr.io utilise le `GITHUB_TOKEN` fourni automatiquement par
+GitHub. Aucun identifiant n'est écrit en clair dans le code.
 
-Retour arriere
---------------
+## Retour arrière (rollback)
 
-Pour revenir a une version deja publiee, pousser un nouveau tag portant son
-numero versionne, puis executer le deploiement avec l'image correspondante.
-Cette methode permet de garder une version cible explicite et evite de
-reutiliser `latest`.
+### Automatique
 
-Exemple pour revenir a `v1.0.0` :
+Si une nouvelle version ne démarre pas correctement (healthcheck en échec),
+Docker Swarm revient **automatiquement** à la version précédente
+(`failure_action: rollback` dans `compose.yml`). Le site reste en ligne sur
+l'ancienne version, et le job de déploiement passe en rouge pour prévenir l'équipe.
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+Ce comportement a été testé avec la version volontairement cassée `v1.0.2`
+(branche `test/rollback`) : Swarm est resté sur `v1.0.1` et le site est resté accessible.
 
-Si un tag existe deja localement ou sur le depot, le recreer n'est pas
-necessaire : verifier que le workflow peut recuperer l'image
-`ghcr.io/dishabht/ci-cd-projet:v1.0.0` avant de lancer le retour arriere.
+### Manuel
 
-Depuis une machine autorisee sur le serveur, le retour peut etre execute
-directement avec :
+Si une version démarre mais contient un bug, on redéploie une version
+précédente déjà publiée :
 
-```bash
-docker pull ghcr.io/dishabht/ci-cd-projet:v1.0.0
-bash deploy/deploy.sh ghcr.io/dishabht/ci-cd-projet:v1.0.0
-```
+1. ouvrir l'onglet **Actions** ;
+2. ouvrir le workflow **CD - Publication Docker versionnee** de la version voulue (ex : `v1.0.1`) ;
+3. cliquer sur **Re-run all jobs**.
 
-Avant de considerer le retour comme valide, verifier :
+L'image de cette version, toujours stockée sur ghcr.io, est alors redéployée.
+On n'utilise jamais `latest` : on revient toujours à une version précise.
 
-1. que les 3 replicas sont actifs ;
-2. que le statut du service Docker Swarm est `completed` ;
-3. que l'application repond en HTTP ;
-4. que l'image du service correspond exactement au tag demande.
-
-Voir [PROCEDURE.md](PROCEDURE.md) pour la procedure complete de publication,
-de verification, de deploiement et de retour arriere.
+Voir aussi [PROCEDURE.md](PROCEDURE.md) pour le détail des vérifications sur le serveur.
