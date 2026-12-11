@@ -22,8 +22,11 @@ jobs:
         with:
           node-version: 24.18.0
 
+      # J'installe pnpm en dehors du projet, sinon le projet bloque l'installation
       - name: Installer pnpm
-        run: npm install -g pnpm@12.8.1
+        run: |
+          cd ~
+          npm install -g pnpm@12.8.1
 
       - name: Mettre en cache pnpm
         uses: actions/cache@v5
@@ -41,6 +44,9 @@ jobs:
     name: Publier l'image Docker
     needs: tests
     runs-on: ubuntu-latest
+    # Je rends le nom de l'image disponible pour le job de déploiement
+    outputs:
+      image: ${{ steps.image.outputs.name }}
     steps:
       - name: Recuperer le code
         uses: actions/checkout@v7
@@ -80,3 +86,18 @@ jobs:
           echo "## Image publiee" >> "$GITHUB_STEP_SUMMARY"
           echo "- Tag : ${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Image : \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------- Je lance le déploiement automatique sur le serveur ----------
+  deploy:
+    name: Deployer sur le serveur
+    # J'attends que l'image soit publiée sur ghcr.io
+    needs: publish
+    # J'appelle le workflow de déploiement d'Amine
+    uses: ./.github/workflows/deploy.yml
+    # Je lui donne le nom exact de l'image que je viens de publier
+    with:
+      image: ${{ needs.publish.outputs.image }}
+    # Je lui transmets les secrets SSH pour se connecter au serveur
+    secrets:
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
