@@ -26,3 +26,6 @@ COPY --from=build /app/services/front/dist /usr/share/nginx/html
 
 # Mon site est accessible sur le port 80
 EXPOSE 80
+
+# Je supprime volontairement la page d'accueil pour tester le rollback
+RUN rm /usr/share/nginx/html/index.html
