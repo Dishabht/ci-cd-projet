@@ -1,0 +1,82 @@
+name: CD - Publication Docker versionnee
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  tests:
+    name: Relancer les tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.18.0
+
+      - name: Installer pnpm
+        run: npm install -g pnpm@12.8.1
+
+      - name: Mettre en cache pnpm
+        uses: actions/cache@v5
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Installer les dependances
+        run: pnpm install --frozen-lockfile
+
+      - name: Lancer les tests
+        run: pnpm --filter front exec vitest run
+
+  publish:
+    name: Publier l'image Docker
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v7
+
+      - name: Valider la version et calculer le nom de l'image
+        id: image
+        env:
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Le tag doit respecter le format vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+
+          REPOSITORY_LOWER=$(echo "$REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "name=ghcr.io/$REPOSITORY_LOWER:$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Se connecter au GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construire et publier l'image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.image.outputs.name }}
+
+      - name: Resumer la publication
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          echo "## Image publiee" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tag : ${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Image : \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
