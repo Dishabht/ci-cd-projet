@@ -4,7 +4,7 @@ Ce dépôt contient une application front Vue.js (projet fourni par le professeu
 son Dockerfile et les workflows GitHub Actions qui permettent de **tester**,
 **publier** et **déployer automatiquement** l'application.
 
-**Application déployée :** http://51.255.102.183
+**Application déployée :** http://51.255.162.183
 
 ## Équipe
 
@@ -17,8 +17,7 @@ son Dockerfile et les workflows GitHub Actions qui permettent de **tester**,
 ## Vue d'ensemble du pipeline
 
 ```text
-push / pull request  →  CI : tests  →  build de l'image Docker
-                                  (si un test échoue, l'image n'est pas construite)
+push / pull request  →  CI : tests  →  build de l'image Docker(si un test échoue, l'image n'est pas construite)
 
 tag vX.Y.Z  →  tests  →  publication ghcr.io/dishabht/ci-cd-projet:vX.Y.Z
             →  déploiement SSH sur le serveur OVH (Docker Swarm, 3 replicas)
